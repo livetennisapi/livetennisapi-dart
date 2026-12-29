@@ -199,7 +199,7 @@ const String h2hBody = '''
 }
 ''';
 
-/// A rankings listing page (PRO mode): rank order, `player_name` as
+/// A rankings listing page (listing mode): rank order, `player_name` as
 /// published, a roster hole (null `player_id`), and `previous_rank`.
 const String rankingsListingPage = '''
 {

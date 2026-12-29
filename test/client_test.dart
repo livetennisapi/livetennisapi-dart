@@ -94,9 +94,111 @@ void main() {
         expect(e.statusCode, 403);
         expect(e.code, 'upgrade_required');
         expect(e.requiredTier, 'ULTRA');
-        expect(e.toString(), contains('ULTRA'));
+        // The bare body names no plan, so the message does not either.
+        expect(e.upgradeTier, isNull);
+        expect(e.tierNamed, isFalse);
+        expect(
+          e.toString(),
+          endsWith(': this endpoint requires a higher plan. '
+              'See https://livetennisapi.com/#pricing'),
+        );
+        expect(e.toString(), isNot(contains('ULTRA')));
       }
       client.close();
+    });
+
+    group('403 upgrade_tier', () {
+      const ultraMessage = ': this endpoint requires the ULTRA tier. '
+          'See https://livetennisapi.com/#pricing';
+      const higherMessage = ': this endpoint requires a higher plan. '
+          'See https://livetennisapi.com/#pricing';
+
+      Future<UpgradeRequiredException> refused(
+          String body, Future<void> Function(LiveTennisApi) call) async {
+        final client = clientWith((req) async => http.Response(body, 403));
+        try {
+          await call(client);
+        } on UpgradeRequiredException catch (e) {
+          return e;
+        } finally {
+          client.close();
+        }
+        fail('expected UpgradeRequiredException');
+      }
+
+      test('a body naming ultra gives a message naming ULTRA', () async {
+        final e = await refused(
+          '{"error":"upgrade_required","upgrade_tier":"ultra"}',
+          (c) => c.listMatchEvents(1),
+        );
+        expect(e.upgradeTier, 'ULTRA');
+        expect(e.requiredTier, 'ULTRA');
+        expect(e.tierNamed, isTrue);
+        expect(e.toString(), endsWith(ultraMessage));
+      });
+
+      test('the full refusal body names ULTRA', () async {
+        // The whole body the API sends a direct key.
+        final e = await refused(
+          jsonEncode({
+            'error': 'upgrade_required',
+            'detail': 'match events are on the ULTRA tier',
+            'capability': 'events',
+            'docs': 'https://docs.livetennisapi.com',
+            'upgrade_channel': 'direct',
+            'upgrade_url': 'https://livetennisapi.com/subscribe/upgrade',
+            'upgrade_tier': 'ultra',
+            'upgrade_price_usd_month': 99.99,
+          }),
+          (c) => c.listMarkets(1),
+        );
+        expect(e.requiredTier, 'ULTRA');
+        expect(e.toString(), endsWith(ultraMessage));
+      });
+
+      test('the value is trimmed and read in any case', () async {
+        final e = await refused(
+          '{"error":"upgrade_required","upgrade_tier":"  Ultra "}',
+          (c) => c.getMarketPrices(1),
+        );
+        expect(e.upgradeTier, 'ULTRA');
+        expect(e.toString(), endsWith(ultraMessage));
+      });
+
+      test('the body wins over a plan the calling method knows', () async {
+        final e = await refused(
+          '{"error":"upgrade_required","upgrade_tier":"pro"}',
+          (c) => c.listRankings(players: [501]),
+        );
+        expect(e.requiredTier, 'PRO');
+        expect(e.upgradeTier, 'PRO');
+      });
+
+      for (final body in [
+        '{"error":"upgrade_required"}',
+        '{"error":"upgrade_required","upgrade_tier":"gold"}',
+        '{"error":"upgrade_required","upgrade_tier":4}',
+        '{"error":"upgrade_required","upgrade_tier":null}',
+      ]) {
+        test('a body naming no plan asks for a higher plan: $body', () async {
+          final e = await refused(body, (c) => c.listMatchEvents(1));
+          expect(e.upgradeTier, isNull);
+          expect(e.requiredTier, 'ULTRA'); // the path table, last fallback
+          expect(e.toString(), endsWith(higherMessage));
+          expect(e.toString(), isNot(contains('ULTRA')));
+        });
+      }
+
+      test('a 429 body with upgrade_tier is not a tier wall', () async {
+        final client = clientWith((req) async => http.Response(
+            '{"error":"rate_limited","upgrade_tier":"pro"}', 429));
+        await expectLater(
+          client.listMatches(),
+          throwsA(isA<RateLimitedException>()
+              .having((e) => e.toString(), 'toString', isNot(contains('#pricing')))),
+        );
+        client.close();
+      });
     });
 
     test('403 on /history is attributed to BASIC', () async {
@@ -502,12 +604,18 @@ void main() {
       }
     }
 
-    test('rankings listing mode is PRO, per-player mode is ULTRA', () async {
+    test('rankings are ULTRA in both modes', () async {
       expect(
         await tierFor((c) => c.listRankings(systems: [RankingSystem.atp])),
-        'PRO',
+        'ULTRA',
       );
       expect(await tierFor((c) => c.listRankings(players: [501])), 'ULTRA');
+    });
+
+    test('events and markets are ULTRA', () async {
+      expect(await tierFor((c) => c.listMatchEvents(1)), 'ULTRA');
+      expect(await tierFor((c) => c.listMarkets(1)), 'ULTRA');
+      expect(await tierFor((c) => c.getMarketPrices(1)), 'ULTRA');
     });
 
     test('statistics, rally-by-match-id, charting and ws-token are ULTRA',
@@ -520,17 +628,18 @@ void main() {
       expect(await tierFor((c) => c.listWebhooks()), 'ULTRA');
     });
 
-    test('bare match price ticks are PRO', () async {
-      expect(await tierFor((c) => c.listMatchPrices(1)), 'PRO');
+    test('bare match price ticks are ULTRA', () async {
+      expect(await tierFor((c) => c.listMatchPrices(1)), 'ULTRA');
     });
 
-    test('h2h and the archive are BASIC; packages are PRO', () async {
+    test('h2h and the archive are BASIC; packages are ULTRA', () async {
       expect(
         await tierFor((c) => c.getHeadToHead(p1: 'one', p2: 'two')),
         'BASIC',
       );
       expect(await tierFor((c) => c.listArchiveMatches()), 'BASIC');
-      expect(await tierFor((c) => c.listHistoryPackages()), 'PRO');
+      expect(await tierFor((c) => c.listHistoryPackages()), 'ULTRA');
+      expect(await tierFor((c) => c.getHistoryPackage('2026-07')), 'ULTRA');
       expect(
         await tierFor(
             (c) => c.listHistoryPackages(kind: PackageKind.rankings)),
@@ -538,7 +647,7 @@ void main() {
       );
     });
 
-    test('rally packages are ULTRA; archive packages ride the tape (PRO)',
+    test('rally packages are ULTRA; archive packages ride the tape (ULTRA)',
         () async {
       expect(
         await tierFor((c) => c.listHistoryPackages(kind: PackageKind.rally)),
@@ -548,15 +657,15 @@ void main() {
         await tierFor((c) => c.getHistoryPackage('2024', kind: PackageKind.rally)),
         'ULTRA',
       );
-      // archive has the SAME entitlement as tape — never attributed to ULTRA.
+      // archive has the SAME entitlement as tape, which is ULTRA now too.
       expect(
         await tierFor((c) => c.listHistoryPackages(kind: PackageKind.archive)),
-        'PRO',
+        'ULTRA',
       );
       expect(
         await tierFor(
             (c) => c.getHistoryPackage('1999', kind: PackageKind.archive)),
-        'PRO',
+        'ULTRA',
       );
     });
 

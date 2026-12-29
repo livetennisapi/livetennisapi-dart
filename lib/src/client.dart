@@ -73,10 +73,12 @@ enum Tour {
   String get wire => name;
 }
 
-/// Endpoints that need more than the FREE floor, so a 403 can name the tier
-/// instead of surfacing the API's bare `{"error": "upgrade_required"}`. The
-/// first marker that matches the path wins, so the more specific markers come
-/// first (`/rally` and `/history/packages` before `/history`).
+/// Endpoints that need more than the FREE floor. This is the last fallback
+/// for a 403's [UpgradeRequiredException.requiredTier]. The plan the API names
+/// in the body's `upgrade_tier` field wins. A plan the calling method knows
+/// for certain comes next. The first marker that matches the path wins, so the
+/// more specific markers come first (`/rally` and `/packages` before
+/// `/history`).
 const List<(String, String)> _tierRequirements = [
   ('/analysis', 'ULTRA'),
   ('/statistics', 'ULTRA'),
@@ -84,10 +86,12 @@ const List<(String, String)> _tierRequirements = [
   ('/charting', 'ULTRA'),
   ('/ws-token', 'ULTRA'),
   ('/webhooks', 'ULTRA'),
-  ('/events', 'PRO'),
-  ('/markets', 'PRO'),
-  ('/prices', 'PRO'),
-  ('/history/packages', 'PRO'),
+  ('/events', 'ULTRA'),
+  ('/markets', 'ULTRA'),
+  ('/prices', 'ULTRA'),
+  ('/rankings', 'ULTRA'),
+  ('/stats', 'ULTRA'),
+  ('/packages', 'ULTRA'),
   ('/h2h', 'BASIC'),
   ('/history', 'BASIC'),
 ];
@@ -97,6 +101,17 @@ String? _requiredTierFor(String path) {
     if (path.contains(marker)) return tier;
   }
   return null;
+}
+
+const Set<String> _knownTiers = {'FREE', 'BASIC', 'PRO', 'ULTRA'};
+
+/// The plan a 403 body names in `upgrade_tier`, trimmed and upper-cased.
+/// Anything but the four tiers reads as no plan named.
+String? _upgradeTierFrom(Object? body) {
+  final raw = body is Map ? body['upgrade_tier'] : null;
+  if (raw is! String) return null;
+  final tier = raw.trim().toUpperCase();
+  return _knownTiers.contains(tier) ? tier : null;
 }
 
 num? _retryAfterSeconds(Map<String, String> headers) {
@@ -334,6 +349,12 @@ class LiveTennisApi {
         : (response.reasonPhrase?.isNotEmpty ?? false)
             ? response.reasonPhrase!
             : 'request failed';
+    // The plan the API names wins, then a plan the calling method knows for
+    // certain, then the path table. The message names a plan only when the
+    // API or the calling method named it.
+    final upgradeTier =
+        response.statusCode == 403 ? _upgradeTierFrom(body) : null;
+    final namedTier = upgradeTier ?? tierHint;
     throw exceptionForStatus(
       response.statusCode,
       message,
@@ -341,7 +362,9 @@ class LiveTennisApi {
       body: body,
       headers: response.headers,
       url: uri.toString(),
-      requiredTier: tierHint ?? _requiredTierFor(path),
+      requiredTier: namedTier ?? _requiredTierFor(path),
+      upgradeTier: upgradeTier,
+      tierNamed: namedTier != null,
       retryAfter: _retryAfterSeconds(response.headers),
     );
   }
@@ -456,8 +479,8 @@ class LiveTennisApi {
     return Page.fromJson(body, Match.fromJson);
   }
 
-  /// Full match detail. Embeds [Match.market] at PRO and [Match.analysis] at
-  /// ULTRA. FREE for the core fields.
+  /// Full match detail. Embeds [Match.market] and [Match.analysis] at ULTRA.
+  /// FREE for the core fields.
   Future<Match?> getMatch(int matchId) async {
     final body = await _request('/matches/$matchId');
     return body is Map ? Match.fromJson(Map<String, dynamic>.from(body)) : null;
@@ -469,7 +492,7 @@ class LiveTennisApi {
     return body is Map ? Score.fromJson(Map<String, dynamic>.from(body)) : null;
   }
 
-  /// Match events, newest first. **PRO.**
+  /// Match events, newest first. **ULTRA.**
   Future<Page<MatchEvent>> listMatchEvents(
     int matchId, {
     int limit = 50,
@@ -512,13 +535,13 @@ class LiveTennisApi {
         : null;
   }
 
-  /// Match-winner market(s) for a match. **PRO.**
+  /// Match-winner market(s) for a match. **ULTRA.**
   Future<Page<Market>> listMarkets(int matchId) async {
     final body = await _request('/markets', {'match_id': matchId});
     return Page.fromJson(body, Market.fromJson);
   }
 
-  /// Market with recent price ticks per side, newest first. **PRO.**
+  /// Market with recent price ticks per side, newest first. **ULTRA.**
   Future<Market?> getMarketPrices(int matchId, {int limit = 50}) async {
     final body = await _request('/markets/$matchId/prices', {'limit': limit});
     return body is Map
@@ -716,7 +739,7 @@ class LiveTennisApi {
 
   /// Rankings — two modes on one endpoint.
   ///
-  /// **Listing mode (PRO):** omit [players] and pass exactly one system in
+  /// **Listing mode (ULTRA):** omit [players] and pass exactly one system in
   /// [systems] — returns the full published table in rank order, the newest
   /// week at or before [asOf]. Rows carry [RankingRecord.playerName] as
   /// published and a null [RankingRecord.playerId] for players outside the
@@ -750,7 +773,9 @@ class LiveTennisApi {
         'limit': limit,
         'offset': offset,
       },
-      perPlayer ? 'ULTRA' : 'PRO',
+      // Per-player records have been ULTRA since they shipped. The listing
+      // falls back to the path table, which names ULTRA too.
+      perPlayer ? 'ULTRA' : null,
     );
     return Page.fromJson(body, RankingRecord.fromJson);
   }
@@ -770,7 +795,7 @@ class LiveTennisApi {
         : null;
   }
 
-  /// Pre-built monthly bulk packages, newest period first. **PRO**, or a
+  /// Pre-built monthly bulk packages, newest period first. **ULTRA**, or a
   /// package/History subscription.
   ///
   /// [kind] selects the family: monthly tapes (default), as-of ranking
@@ -799,7 +824,7 @@ class LiveTennisApi {
   }
 
   /// One package's manifest — file names, sizes and SHA-256
-  /// checksums. **PRO**, or a package/History subscription; `rankings` and
+  /// checksums. **ULTRA**, or a package/History subscription; `rankings` and
   /// `rally` need ULTRA; `archive` rides the tape entitlement.
   ///
   /// [period] is `YYYY-MM` — except for the yearly kinds ([PackageKind.rally]
@@ -955,7 +980,7 @@ class LiveTennisApi {
   }
 
   /// Bare price ticks of the match's mapped match-winner market, newest
-  /// first — no market wrapper. **PRO.**
+  /// first — no market wrapper. **ULTRA.**
   ///
   /// Unlike other lists there is **no offset**: [limit] caps at 500 (default
   /// 100) and [minutes] bounds the lookback window (1–1440) — when the
