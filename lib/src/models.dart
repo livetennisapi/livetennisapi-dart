@@ -432,7 +432,7 @@ class Price {
       );
 }
 
-/// A match-winner market. PRO tier and above.
+/// A match-winner market. ULTRA tier.
 class Market {
   /// The market id.
   final int? id;
@@ -518,7 +518,7 @@ class Analysis {
       );
 }
 
-/// A match event. PRO tier and above.
+/// A match event. ULTRA tier.
 class MatchEvent {
   /// Event type: `break`, `set_won`, `game_won`, or `momentum_run`.
   final String? type;
@@ -615,10 +615,10 @@ class Fixture {
 
 /// A match.
 ///
-/// [score] is **nullable** — an upcoming match has no score yet. [market] is
-/// present from PRO and [analysis] from ULTRA; both are absent (not `null`)
-/// below those tiers, so treat `null` as "not entitled or not available" rather
-/// than "no market exists".
+/// [score] is **nullable** — an upcoming match has no score yet. [market] and
+/// [analysis] are present from ULTRA. Both are absent (not `null`) below that
+/// tier, so treat `null` as "not entitled or not available" rather than "no
+/// market exists".
 class Match {
   /// The match id.
   final int? id;
@@ -711,7 +711,7 @@ class Match {
   /// answers `404 no_market`. `null` when talking to an older server.
   final bool? hasMarket;
 
-  /// Embedded market. PRO tier and above; `null` below.
+  /// Embedded market. ULTRA tier only. `null` below.
   final Market? market;
 
   /// Embedded analysis. ULTRA tier only; `null` below.

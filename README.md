@@ -23,19 +23,7 @@ ITF and juniors, over REST.
 
 ```yaml
 dependencies:
-  livetennisapi: ^1.0.0
-```
-
-The latest version published on pub.dev is 1.0.0; newer versions (1.2.x) are
-tagged on GitHub and pending publication to pub.dev. To use the newest release
-in the meantime, depend on the git tag directly:
-
-```yaml
-dependencies:
-  livetennisapi:
-    git:
-      url: https://github.com/livetennisapi/livetennisapi-dart.git
-      ref: v1.2.1
+  livetennisapi: ^1.3.0
 ```
 
 ## Usage
@@ -93,24 +81,24 @@ Full parity with the documented public v1 REST surface:
 | `health` | `/health` | none |
 | `getUsage` | `/usage` | any (quota-exempt) |
 | `listMatches` | `/matches` | FREE (`status: completed` BASIC+) |
-| `getMatch` | `/matches/{id}` | FREE (+`market` PRO, +`analysis` ULTRA) |
+| `getMatch` | `/matches/{id}` | FREE (+`market` ULTRA¹, +`analysis` ULTRA) |
 | `getMatchScore` | `/matches/{id}/score` | FREE |
-| `listMatchEvents` | `/matches/{id}/events` | PRO |
+| `listMatchEvents` | `/matches/{id}/events` | ULTRA¹ |
 | `getMatchAnalysis` | `/matches/{id}/analysis` | ULTRA |
 | `getMatchStatistics` | `/matches/{id}/statistics` | ULTRA |
 | `searchPlayers`, `getPlayer` | `/players`, `/players/{id}` | FREE |
 | `listFixtures` | `/fixtures` | FREE |
 | `listTournaments`, `getTournament` | `/tournaments`, `/tournaments/{id}` | FREE |
-| `listMarkets`, `getMarketPrices` | `/markets`, `/markets/{id}/prices` | PRO |
-| `listMatchPrices` | `/matches/{id}/prices` | PRO |
-| `listRankings` | `/rankings` | PRO (listing) / ULTRA (per-player) |
+| `listMarkets`, `getMarketPrices` | `/markets`, `/markets/{id}/prices` | ULTRA¹ |
+| `listMatchPrices` | `/matches/{id}/prices` | ULTRA¹ |
+| `listRankings` | `/rankings` | ULTRA¹ (listing and per-player) |
 | `listCompletedMatches` | `/history/matches` | BASIC, or any History plan |
 | `getMatchTape` | `/history/matches/{id}` | BASIC, or any History plan |
 | `getHeadToHead` | `/h2h` | BASIC, or any History plan |
 | `listArchiveMatches`, `getArchiveMatch` | `/history/archive/matches` | BASIC, or any History plan |
 | `listArchivePlayers` | `/history/archive/players` | BASIC, or any History plan |
 | `getArchiveCareer` | `/history/archive/career` | BASIC, or any History plan |
-| `listHistoryPackages`, `getHistoryPackage` | `/history/packages` | PRO+ (`kind: rankings`/`rally` and `year` ULTRA; `kind: archive` same as tape) |
+| `listHistoryPackages`, `getHistoryPackage` | `/history/packages` | ULTRA¹ (every `kind`, and `year`) |
 | `listRallyMatches`, `getRallyMatch` | `/rally/matches` | ULTRA |
 | `getMatchRally` | `/history/matches/{id}/rally` | ULTRA |
 | `getChartingPlayer` | `/charting/players` | ULTRA |
@@ -118,8 +106,11 @@ Full parity with the documented public v1 REST surface:
 | `getWsToken` | `/ws-token` | ULTRA |
 | `createWebhook`, `listWebhooks`, `deleteWebhook` | `/webhooks` | ULTRA (direct keys only) |
 
+¹ A Pro subscription that was active when the change took effect on 30 December 2026 keeps these while it runs.
+
 A call above your tier throws `UpgradeRequiredException`, whose `requiredTier`
-names the plan that unlocks the endpoint.
+names the plan that unlocks the endpoint. The API names that plan in the 403
+body's `upgrade_tier` field, and the client reads it from there.
 
 **Webhooks:** up to 3 per key (a 4th is a 409 `ConflictException`,
 `webhook_limit`); the signing secret is returned **once**, on creation.
@@ -143,9 +134,10 @@ returns the JSON manifest and leaves the download to your HTTP tooling.
 | ULTRA | 600 | 500,000 | $99.99/mo |
 
 The FREE tier is 100 requests/day, so poll no faster than every 15 minutes on
-a free key; for an always-on dashboard, BASIC is the recommended floor. Every
-response carries `X-RateLimit-Limit` / `-Remaining` / `-Reset` headers. When
-the **daily** quota is spent, the thrown `RateLimitedException` has
+a free key. Faster polling needs a paid plan. Live scores pushed to a site or
+app are an ULTRA use. PRO is the BASIC data with 10,000 calls a day and 300 a
+minute. Every response carries `X-RateLimit-Limit` / `-Remaining` / `-Reset`
+headers. When the **daily** quota is spent, the thrown `RateLimitedException` has
 `scope == 'day'` and `resetsAt` — the absolute reset instant (derived from
 the service's local midnight, so don't assume a fixed UTC hour). An
 `AbuseThrottledException` (24-hour block for broken retry loops) is never

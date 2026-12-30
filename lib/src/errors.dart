@@ -89,13 +89,24 @@ class UnauthorizedException extends LiveTennisApiException {
 /// 403 — the endpoint exists but your tier does not unlock it.
 ///
 /// This is **not** an authentication failure: the key is valid, the plan is too
-/// low. [requiredTier] is the lowest tier that unlocks the endpoint, inferred
-/// from the endpoint rather than the response body — the API returns only
-/// `{"error": "upgrade_required"}`.
+/// low. [requiredTier] is the lowest tier that unlocks the endpoint. The API
+/// names it in the body's `upgrade_tier` field, and that answer wins. When the
+/// body names none, the client falls back to what it knows about the endpoint,
+/// and the message asks for a higher plan.
 class UpgradeRequiredException extends LiveTennisApiException {
   /// The lowest tier that unlocks the endpoint (for example `ULTRA`), or `null`
-  /// when it could not be inferred.
+  /// when it could not be told. It is [upgradeTier] when the API named a plan.
   final String? requiredTier;
+
+  /// The plan the API named in the body's `upgrade_tier` field, upper-cased
+  /// (for example `ULTRA`). `null` when the body named none, or named a value
+  /// that is not one of the four tiers.
+  final String? upgradeTier;
+
+  /// Whether [requiredTier] was named by the API or by the calling method. When
+  /// `false`, it comes from the endpoint table and the message asks for a
+  /// higher plan instead of naming one.
+  final bool tierNamed;
 
   /// Creates a 403 exception.
   const UpgradeRequiredException(
@@ -106,13 +117,16 @@ class UpgradeRequiredException extends LiveTennisApiException {
     super.headers,
     super.url,
     this.requiredTier,
+    this.upgradeTier,
+    this.tierNamed = true,
   });
 
   @override
   String toString() {
     final base = super.toString();
     if (requiredTier == null) return base;
-    return '$base — this endpoint requires the $requiredTier tier. '
+    final need = tierNamed ? 'the $requiredTier tier' : 'a higher plan';
+    return '$base: this endpoint requires $need. '
         'See https://livetennisapi.com/#pricing';
   }
 }
@@ -273,6 +287,8 @@ LiveTennisApiException exceptionForStatus(
   Map<String, String> headers = const {},
   String? url,
   String? requiredTier,
+  String? upgradeTier,
+  bool? tierNamed,
   num? retryAfter,
 }) {
   switch (statusCode) {
@@ -288,7 +304,9 @@ LiveTennisApiException exceptionForStatus(
           body: body,
           headers: headers,
           url: url,
-          requiredTier: requiredTier);
+          requiredTier: requiredTier,
+          upgradeTier: upgradeTier,
+          tierNamed: tierNamed ?? (requiredTier != null));
     case 404:
       return NotFoundException(message,
           code: code, body: body, headers: headers, url: url);
